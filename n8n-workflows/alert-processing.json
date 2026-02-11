@@ -1,0 +1,200 @@
+{
+  "name": "INTJ-Found Alert Processing Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "tradingview-alert",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "notes": "Receives TradingView alerts via webhook"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Validate and parse TradingView alert\nconst body = items[0].json;\n\n// Validate webhook secret\nconst expectedSecret = $env.TRADINGVIEW_WEBHOOK_SECRET;\nif (expectedSecret && body.secret !== expectedSecret) {\n  throw new Error('Invalid webhook secret');\n}\n\n// Validate required fields\nif (!body.ticker || !body.price) {\n  throw new Error('Missing required fields: ticker, price');\n}\n\n// Parse and normalize\nreturn [{\n  json: {\n    ticker: body.ticker.toUpperCase(),\n    exchange: body.exchange || 'UNKNOWN',\n    timeframe: body.timeframe || body.interval || '15',\n    alertType: body.alert_type || 'CUSTOM',\n    price: parseFloat(body.price),\n    volume: body.volume ? parseFloat(body.volume) : null,\n    message: body.message || '',\n    timestamp: body.time || new Date().toISOString(),\n    high: body.high ? parseFloat(body.high) : null,\n    low: body.low ? parseFloat(body.low) : null,\n    open: body.open ? parseFloat(body.open) : null\n  }\n}];"
+      },
+      "name": "Parse Alert",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [470, 300],
+      "notes": "Validates and normalizes the alert data"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.PORTFOLIO_API_URL}}/webhook/tradingview",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "ticker",
+              "value": "={{$json.ticker}}"
+            },
+            {
+              "name": "price",
+              "value": "={{$json.price}}"
+            },
+            {
+              "name": "exchange",
+              "value": "={{$json.exchange}}"
+            },
+            {
+              "name": "timeframe",
+              "value": "={{$json.timeframe}}"
+            },
+            {
+              "name": "alert_type",
+              "value": "={{$json.alertType}}"
+            },
+            {
+              "name": "secret",
+              "value": "={{$env.TRADINGVIEW_WEBHOOK_SECRET}}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "name": "Send to Portfolio System",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [690, 300],
+      "notes": "Forwards parsed alert to the INTJ-Found portfolio system API"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.status}}",
+              "value2": "processing"
+            }
+          ]
+        }
+      },
+      "name": "Check Response",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [910, 300],
+      "notes": "Check if the alert was accepted for processing"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.DISCORD_SYSTEM_WEBHOOK}}",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "content",
+              "value": "Alert received and processing: {{$node['Parse Alert'].json.ticker}} @ {{$node['Parse Alert'].json.price}}"
+            }
+          ]
+        }
+      },
+      "name": "Log Success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1130, 200],
+      "notes": "Optional: Log successful processing to Discord"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.DISCORD_SYSTEM_WEBHOOK}}",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "content",
+              "value": "Alert blocked or failed: {{$node['Parse Alert'].json.ticker}} - {{$json.reason || 'Unknown error'}}"
+            }
+          ]
+        }
+      },
+      "name": "Log Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1130, 400],
+      "notes": "Log blocked/failed alerts to Discord"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"received\"}"
+      },
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [470, 500],
+      "notes": "Immediately respond to TradingView"
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Parse Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Alert": {
+      "main": [
+        [
+          {
+            "node": "Send to Portfolio System",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to Portfolio System": {
+      "main": [
+        [
+          {
+            "node": "Check Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Response": {
+      "main": [
+        [
+          {
+            "node": "Log Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

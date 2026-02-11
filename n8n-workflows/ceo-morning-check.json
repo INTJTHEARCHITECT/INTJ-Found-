@@ -1,0 +1,166 @@
+{
+  "name": "CEO Morning Operating Mode Check",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 6,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "name": "Schedule: Daily 6 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "notes": "Triggers CEO morning check every day at 6 AM"
+    },
+    {
+      "parameters": {
+        "url": "https://api.notion.com/v1/databases/={{$env.CEO_DASHBOARD_ID}}/query",
+        "method": "POST",
+        "authentication": "predefinedCredentialType",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.TRADING_NOTION_TOKEN}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "application/json",
+        "body": "{\"sorts\": [{\"timestamp\": \"created_time\", \"direction\": \"descending\"}], \"page_size\": 1}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "name": "Get Latest CEO Dashboard",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [450, 300],
+      "notes": "Fetch most recent CEO dashboard entry from Notion"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract metrics from latest CEO dashboard entry\nconst results = $input.first().json.results;\nconst data = results && results.length > 0 ? results[0] : null;\n\nif (!data) {\n  return {\n    json: {\n      currentMode: 'ACTIVE',\n      newMode: 'ACTIVE',\n      reason: 'No previous dashboard entry found - defaulting to ACTIVE',\n      metrics: { drawdown: 0, winRate: 100, lossStreak: 0 },\n      modeChanged: false\n    }\n  };\n}\n\nconst metrics = {\n  drawdown: data.properties['Drawdown %']?.number || 0,\n  winRate: data.properties['Win Rate (20T)']?.number || 0,\n  lossStreak: data.properties['Loss Streak']?.number || 0,\n  currentMode: data.properties['Operating Mode']?.select?.name || 'ACTIVE'\n};\n\n// CEO Decision Logic\nlet newMode = 'ACTIVE';\nlet reason = 'All conditions normal';\n\n// STAND-DOWN triggers (highest priority)\nif (metrics.drawdown >= 15) {\n  newMode = 'STAND-DOWN';\n  reason = `Drawdown at ${metrics.drawdown}% (>= 15% threshold)`;\n} else if (metrics.lossStreak >= 5) {\n  newMode = 'STAND-DOWN';\n  reason = `${metrics.lossStreak} consecutive losses (>= 5 threshold)`;\n}\n// DEFENSIVE triggers\nelse if (metrics.drawdown >= 10) {\n  newMode = 'DEFENSIVE';\n  reason = `Drawdown at ${metrics.drawdown}% (>= 10% threshold)`;\n} else if (metrics.lossStreak >= 3) {\n  newMode = 'DEFENSIVE';\n  reason = `${metrics.lossStreak} consecutive losses (>= 3 threshold)`;\n} else if (metrics.winRate < 40) {\n  newMode = 'DEFENSIVE';\n  reason = `Win rate ${metrics.winRate}% (< 40% threshold)`;\n}\n\nreturn {\n  json: {\n    currentMode: metrics.currentMode,\n    newMode: newMode,\n    reason: reason,\n    metrics: metrics,\n    modeChanged: newMode !== metrics.currentMode\n  }\n};"
+      },
+      "name": "CEO Decision Logic",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300],
+      "notes": "Applies CEO operating mode rules"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{$json.modeChanged}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "name": "Mode Changed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.notion.com/v1/pages",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.TRADING_NOTION_TOKEN}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "application/json",
+        "body": "={\n  \"parent\": { \"database_id\": \"{{$env.CEO_DASHBOARD_ID}}\" },\n  \"properties\": {\n    \"Operating Mode\": { \"select\": { \"name\": \"{{$json.newMode}}\" } },\n    \"Drawdown %\": { \"number\": {{$json.metrics.drawdown}} },\n    \"Win Rate (20T)\": { \"number\": {{$json.metrics.winRate}} },\n    \"Loss Streak\": { \"number\": {{$json.metrics.lossStreak}} },\n    \"CEO Notes\": { \"rich_text\": [{ \"text\": { \"content\": \"Mode changed: {{$json.currentMode}} -> {{$json.newMode}}. Reason: {{$json.reason}}\" } }] }\n  }\n}"
+      },
+      "name": "Update CEO Dashboard",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1050, 200],
+      "notes": "Create new CEO dashboard entry with updated mode"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.TRADING_DISCORD_WEBHOOK}}",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "application/json",
+        "body": "={\n  \"embeds\": [{\n    \"title\": \"CEO OPERATING MODE UPDATE\",\n    \"color\": {{$json.newMode === 'STAND-DOWN' ? 16711680 : ($json.newMode === 'DEFENSIVE' ? 16776960 : 65280)}},\n    \"fields\": [\n      { \"name\": \"New Mode\", \"value\": \"{{$json.newMode}}\", \"inline\": true },\n      { \"name\": \"Previous Mode\", \"value\": \"{{$json.currentMode}}\", \"inline\": true },\n      { \"name\": \"Reason\", \"value\": \"{{$json.reason}}\" },\n      { \"name\": \"Metrics\", \"value\": \"Drawdown: {{$json.metrics.drawdown}}%\\nWin Rate: {{$json.metrics.winRate}}%\\nLoss Streak: {{$json.metrics.lossStreak}}\" }\n    ],\n    \"footer\": { \"text\": \"Love Yours Trading Desk - CEO Governance\" },\n    \"timestamp\": \"{{$now.toISO()}}\"\n  }]\n}"
+      },
+      "name": "Alert Discord: Mode Change",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1050, 400],
+      "notes": "Send mode change alert to Discord"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.TRADING_DISCORD_WEBHOOK}}",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "application/json",
+        "body": "={\n  \"embeds\": [{\n    \"title\": \"CEO Morning Check - No Change\",\n    \"description\": \"Operating mode remains: {{$json.newMode}}\",\n    \"color\": 8421504,\n    \"fields\": [\n      { \"name\": \"Drawdown\", \"value\": \"{{$json.metrics.drawdown}}%\", \"inline\": true },\n      { \"name\": \"Win Rate\", \"value\": \"{{$json.metrics.winRate}}%\", \"inline\": true },\n      { \"name\": \"Loss Streak\", \"value\": \"{{$json.metrics.lossStreak}}\", \"inline\": true }\n    ],\n    \"footer\": { \"text\": \"Love Yours Trading Desk\" },\n    \"timestamp\": \"{{$now.toISO()}}\"\n  }]\n}"
+      },
+      "name": "Alert Discord: Status OK",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1050, 500],
+      "notes": "Daily status update when no mode change"
+    }
+  ],
+  "connections": {
+    "Schedule: Daily 6 AM": {
+      "main": [[{ "node": "Get Latest CEO Dashboard", "type": "main", "index": 0 }]]
+    },
+    "Get Latest CEO Dashboard": {
+      "main": [[{ "node": "CEO Decision Logic", "type": "main", "index": 0 }]]
+    },
+    "CEO Decision Logic": {
+      "main": [[{ "node": "Mode Changed?", "type": "main", "index": 0 }]]
+    },
+    "Mode Changed?": {
+      "main": [
+        [
+          { "node": "Update CEO Dashboard", "type": "main", "index": 0 },
+          { "node": "Alert Discord: Mode Change", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Alert Discord: Status OK", "type": "main", "index": 0 }
+        ]
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}

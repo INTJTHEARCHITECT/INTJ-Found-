@@ -1,0 +1,64 @@
+version: '3.8'
+
+services:
+  n8n:
+    image: n8nio/n8n:latest
+    restart: always
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=admin
+      - N8N_BASIC_AUTH_PASSWORD=${N8N_PASSWORD}
+      - N8N_HOST=${N8N_HOST}
+      - N8N_PROTOCOL=https
+      - NODE_ENV=production
+      - WEBHOOK_URL=https://${N8N_HOST}/
+
+      # === ISOLATION: Trading System ONLY ===
+      # These credentials are EXCLUSIVELY for Love Yours Trading Desk
+      # Never share these with other businesses or workspaces
+      - TRADING_NOTION_TOKEN=${TRADING_NOTION_TOKEN}
+      - TRADING_DISCORD_WEBHOOK=${TRADING_DISCORD_WEBHOOK}
+      - TRADING_CLAUDE_API_KEY=${TRADING_CLAUDE_API_KEY}
+
+      # Notion Database IDs (Trading Desk Only)
+      - CEO_DASHBOARD_ID=${CEO_DASHBOARD_ID}
+      - STRATEGY_PERFORMANCE_ID=${STRATEGY_PERFORMANCE_ID}
+      - TRADE_LOG_ID=${TRADE_LOG_ID}
+      - RISK_EVENTS_ID=${RISK_EVENTS_ID}
+      - CAPITAL_ALLOCATION_ID=${CAPITAL_ALLOCATION_ID}
+      - DAILY_JOURNAL_ID=${DAILY_JOURNAL_ID}
+      - TRADING_RULES_ID=${TRADING_RULES_ID}
+      - STRATEGY_PLAYBOOK_ID=${STRATEGY_PLAYBOOK_ID}
+      - BOND_PORTFOLIO_ID=${BOND_PORTFOLIO_ID}
+      - MODE_HISTORY_ID=${MODE_HISTORY_ID}
+      - MISTAKE_TRACKER_ID=${MISTAKE_TRACKER_ID}
+
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+  trading-desk:
+    build: .
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - CLAUDE_API_KEY=${TRADING_CLAUDE_API_KEY}
+      - NOTION_API_KEY=${TRADING_NOTION_TOKEN}
+      - DISCORD_ALERTS_WEBHOOK=${TRADING_DISCORD_WEBHOOK}
+      - DISCORD_JOURNAL_WEBHOOK=${TRADING_DISCORD_JOURNAL_WEBHOOK}
+      - DISCORD_SYSTEM_WEBHOOK=${TRADING_DISCORD_SYSTEM_WEBHOOK}
+      - TRADINGVIEW_WEBHOOK_SECRET=${TRADINGVIEW_WEBHOOK_SECRET}
+      - MAX_RISK_PER_TRADE_PERCENT=${MAX_RISK_PER_TRADE_PERCENT:-2}
+      - MAX_DAILY_LOSS_DOLLARS=${MAX_DAILY_LOSS_DOLLARS:-500}
+      - MAX_WEEKLY_LOSS_DOLLARS=${MAX_WEEKLY_LOSS_DOLLARS:-1500}
+      - MAX_OPEN_TRADES=${MAX_OPEN_TRADES:-3}
+      - FUNDED_ACCOUNT_ONE_AND_DONE=${FUNDED_ACCOUNT_ONE_AND_DONE:-true}
+    depends_on:
+      - n8n
+
+volumes:
+  n8n_data:

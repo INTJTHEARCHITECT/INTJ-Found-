@@ -1,0 +1,106 @@
+{
+  "name": "INTJ-Found Daily Journal",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 23,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "name": "Daily Trigger (11 PM)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "notes": "Triggers daily journal at 11:00 PM"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.PORTFOLIO_API_URL}}/journal/daily",
+        "method": "POST",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Trigger Daily Journal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [470, 300],
+      "notes": "Calls the portfolio system to generate daily journal"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.PORTFOLIO_API_URL}}/system/reset-daily",
+        "method": "POST",
+        "options": {}
+      },
+      "name": "Reset Daily State",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [690, 300],
+      "notes": "Resets daily P&L and trade counters"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.DISCORD_JOURNAL_WEBHOOK}}",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "content",
+              "value": "Daily journal generated and daily state reset. Ready for tomorrow."
+            }
+          ]
+        }
+      },
+      "name": "Confirm Reset",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [910, 300],
+      "notes": "Confirm the daily reset to Discord"
+    }
+  ],
+  "connections": {
+    "Daily Trigger (11 PM)": {
+      "main": [
+        [
+          {
+            "node": "Trigger Daily Journal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger Daily Journal": {
+      "main": [
+        [
+          {
+            "node": "Reset Daily State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reset Daily State": {
+      "main": [
+        [
+          {
+            "node": "Confirm Reset",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

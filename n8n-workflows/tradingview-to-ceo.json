@@ -1,0 +1,228 @@
+{
+  "name": "TradingView Alert to CEO Validation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "trading-alert",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook: TradingView Alert",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "notes": "Receives TradingView webhook alerts"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"received\", \"timestamp\": \"{{$now.toISO()}}\"}"
+      },
+      "name": "Respond to TradingView",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [450, 500],
+      "notes": "Immediately respond to TradingView"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse and validate TradingView alert\nconst body = $input.first().json.body || $input.first().json;\n\n// Validate webhook secret\nconst expectedSecret = $env.TRADINGVIEW_WEBHOOK_SECRET;\nif (expectedSecret && body.secret !== expectedSecret) {\n  return { json: { valid: false, reason: 'Invalid webhook secret' } };\n}\n\nif (!body.ticker || !body.price) {\n  return { json: { valid: false, reason: 'Missing ticker or price' } };\n}\n\nreturn {\n  json: {\n    valid: true,\n    ticker: (body.ticker || '').toUpperCase(),\n    exchange: body.exchange || 'UNKNOWN',\n    timeframe: body.timeframe || body.interval || '15',\n    alertType: body.alert_type || 'CUSTOM',\n    price: parseFloat(body.price),\n    volume: body.volume ? parseFloat(body.volume) : null,\n    message: body.message || '',\n    timestamp: body.time || new Date().toISOString()\n  }\n};"
+      },
+      "name": "Parse Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300],
+      "notes": "Validate and normalize the TradingView alert"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            { "leftValue": "={{$json.valid}}", "rightValue": true, "operator": { "type": "boolean", "operation": "equals" } }
+          ]
+        }
+      },
+      "name": "Valid Alert?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.notion.com/v1/databases/={{$env.CEO_DASHBOARD_ID}}/query",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Notion-Version", "value": "2022-06-28" },
+            { "name": "Authorization", "value": "Bearer {{$env.TRADING_NOTION_TOKEN}}" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "application/json",
+        "body": "{\"sorts\": [{\"timestamp\": \"created_time\", \"direction\": \"descending\"}], \"page_size\": 1}"
+      },
+      "name": "Check CEO Operating Mode",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [850, 200],
+      "notes": "Check current operating mode before processing"
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = $input.first().json.results;\nconst mode = results && results.length > 0 \n  ? results[0].properties['Operating Mode']?.select?.name || 'ACTIVE'\n  : 'ACTIVE';\n\nreturn { json: { operatingMode: mode, isActive: mode === 'ACTIVE', isDefensive: mode === 'DEFENSIVE' } };"
+      },
+      "name": "Extract Mode",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1050, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            { "leftValue": "={{$json.operatingMode}}", "rightValue": "STAND-DOWN", "operator": { "type": "string", "operation": "notEquals" } }
+          ]
+        }
+      },
+      "name": "Not Stand-Down?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1250, 200]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.TRADING_DISCORD_WEBHOOK}}",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "application/json",
+        "body": "={\n  \"embeds\": [{\n    \"title\": \"TRADING BLOCKED - STAND-DOWN\",\n    \"description\": \"CEO is in STAND-DOWN mode. Alert for {{$node['Parse Alert'].json.ticker}} @ {{$node['Parse Alert'].json.price}} rejected.\",\n    \"color\": 16711680,\n    \"footer\": { \"text\": \"Love Yours Trading Desk\" },\n    \"timestamp\": \"{{$now.toISO()}}\"\n  }]\n}"
+      },
+      "name": "Alert: Stand-Down Block",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1450, 400],
+      "notes": "Notify that alert was blocked due to STAND-DOWN"
+    },
+    {
+      "parameters": {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{$env.TRADING_CLAUDE_API_KEY}}" },
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "application/json",
+        "body": "={\n  \"model\": \"claude-sonnet-4-20250514\",\n  \"max_tokens\": 4096,\n  \"system\": \"You are Agent 1: HTF Strategy Analyst for Love Yours Trading Desk. Analyze markets top-down (Daily > 4H > 1H) using ICT Smart Money Concepts. You have ABSOLUTE VETO POWER. Output format: HTF BIAS: [Bullish/Bearish/Neutral], CONFIDENCE: [High/Medium/Low], DRAW ON LIQUIDITY: [level], CURRENT ZONE: [Premium/Discount/Equilibrium], KEY PD ARRAYS: [list], STAND DOWN CONDITIONS: [if any], ANALYSIS: [2-3 sentences]. Operating mode: {{$node['Extract Mode'].json.operatingMode}}. If DEFENSIVE, be extra cautious.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"Analyze this alert for {{$node['Parse Alert'].json.ticker}} on {{$node['Parse Alert'].json.exchange}}. Price: {{$node['Parse Alert'].json.price}}. Timeframe: {{$node['Parse Alert'].json.timeframe}}. Alert type: {{$node['Parse Alert'].json.alertType}}. Message: {{$node['Parse Alert'].json.message}}\"\n  }]\n}",
+        "options": { "timeout": 30000 }
+      },
+      "name": "Claude: HTF Analysis (Agent 1)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1450, 100],
+      "notes": "Send alert to Claude for HTF analysis"
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst content = response.content && response.content[0] ? response.content[0].text : '';\n\n// Parse Claude's HTF analysis response\nconst biasMatch = content.match(/HTF BIAS:\\s*(Bullish|Bearish|Neutral)/i);\nconst confidenceMatch = content.match(/CONFIDENCE:\\s*(High|Medium|Low)/i);\nconst standDownMatch = content.match(/STAND DOWN CONDITIONS:\\s*(.+)/i);\n\nconst bias = biasMatch ? biasMatch[1].toUpperCase() : 'NEUTRAL';\nconst confidence = confidenceMatch ? confidenceMatch[1].toUpperCase() : 'LOW';\nconst hasStandDown = standDownMatch && !standDownMatch[1].toLowerCase().includes('none');\n\n// Agent 1 VETO logic\nconst vetoed = bias === 'NEUTRAL' || confidence === 'LOW' || hasStandDown;\n\nreturn {\n  json: {\n    analysis: content,\n    bias,\n    confidence,\n    vetoed,\n    vetoReason: vetoed ? `Bias: ${bias}, Confidence: ${confidence}, StandDown: ${hasStandDown}` : 'Approved'\n  }\n};"
+      },
+      "name": "Parse HTF Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1650, 100],
+      "notes": "Parse Claude's response and apply Agent 1 veto logic"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            { "leftValue": "={{$json.vetoed}}", "rightValue": false, "operator": { "type": "boolean", "operation": "equals" } }
+          ]
+        }
+      },
+      "name": "Vetoed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1850, 100]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.TRADING_DISCORD_WEBHOOK}}",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "application/json",
+        "body": "={\n  \"embeds\": [{\n    \"title\": \"SETUP FORMING - {{$node['Parse Alert'].json.ticker}}\",\n    \"description\": \"HTF Analysis passed. Bias: {{$json.bias}} ({{$json.confidence}})\",\n    \"color\": 255,\n    \"fields\": [\n      { \"name\": \"Asset\", \"value\": \"{{$node['Parse Alert'].json.ticker}}\", \"inline\": true },\n      { \"name\": \"Bias\", \"value\": \"{{$json.bias}}\", \"inline\": true },\n      { \"name\": \"Confidence\", \"value\": \"{{$json.confidence}}\", \"inline\": true }\n    ],\n    \"footer\": { \"text\": \"Love Yours Trading Desk - Awaiting validation\" },\n    \"timestamp\": \"{{$now.toISO()}}\"\n  }]\n}"
+      },
+      "name": "Alert: Setup Forming",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [2050, 50],
+      "notes": "Alert that a setup is forming and passed HTF analysis"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.TRADING_DISCORD_WEBHOOK}}",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "application/json",
+        "body": "={\n  \"embeds\": [{\n    \"title\": \"HTF VETO - {{$node['Parse Alert'].json.ticker}}\",\n    \"description\": \"Agent 1 vetoed this setup.\",\n    \"color\": 16744448,\n    \"fields\": [\n      { \"name\": \"Reason\", \"value\": \"{{$json.vetoReason}}\" },\n      { \"name\": \"Action\", \"value\": \"Stand down. Wait for structure clarity.\" }\n    ],\n    \"footer\": { \"text\": \"Love Yours Trading Desk\" },\n    \"timestamp\": \"{{$now.toISO()}}\"\n  }]\n}"
+      },
+      "name": "Alert: HTF Veto",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [2050, 200],
+      "notes": "Alert that HTF analysis vetoed the setup"
+    }
+  ],
+  "connections": {
+    "Webhook: TradingView Alert": {
+      "main": [[
+        { "node": "Parse Alert", "type": "main", "index": 0 },
+        { "node": "Respond to TradingView", "type": "main", "index": 0 }
+      ]]
+    },
+    "Parse Alert": {
+      "main": [[{ "node": "Valid Alert?", "type": "main", "index": 0 }]]
+    },
+    "Valid Alert?": {
+      "main": [
+        [{ "node": "Check CEO Operating Mode", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Check CEO Operating Mode": {
+      "main": [[{ "node": "Extract Mode", "type": "main", "index": 0 }]]
+    },
+    "Extract Mode": {
+      "main": [[{ "node": "Not Stand-Down?", "type": "main", "index": 0 }]]
+    },
+    "Not Stand-Down?": {
+      "main": [
+        [{ "node": "Claude: HTF Analysis (Agent 1)", "type": "main", "index": 0 }],
+        [{ "node": "Alert: Stand-Down Block", "type": "main", "index": 0 }]
+      ]
+    },
+    "Claude: HTF Analysis (Agent 1)": {
+      "main": [[{ "node": "Parse HTF Analysis", "type": "main", "index": 0 }]]
+    },
+    "Parse HTF Analysis": {
+      "main": [[{ "node": "Vetoed?", "type": "main", "index": 0 }]]
+    },
+    "Vetoed?": {
+      "main": [
+        [{ "node": "Alert: Setup Forming", "type": "main", "index": 0 }],
+        [{ "node": "Alert: HTF Veto", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}

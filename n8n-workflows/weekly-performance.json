@@ -1,0 +1,107 @@
+{
+  "name": "INTJ-Found Weekly Performance Report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtDay": 0,
+              "triggerAtHour": 20,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "name": "Weekly Trigger (Sunday 8 PM)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "notes": "Triggers weekly performance report every Sunday at 8 PM"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.PORTFOLIO_API_URL}}/journal/weekly",
+        "method": "POST",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "name": "Trigger Weekly Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [470, 300],
+      "notes": "Calls the portfolio system to generate weekly analysis"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.PORTFOLIO_API_URL}}/status",
+        "method": "GET",
+        "options": {}
+      },
+      "name": "Get System Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [690, 300],
+      "notes": "Get current system status for the report"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.DISCORD_JOURNAL_WEBHOOK}}",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "content",
+              "value": "**WEEKLY PERFORMANCE REPORT**\nWeekly analysis complete. Strategy grades updated. Check Notion for full report.\n\nSystem Status: {{$json.systemState.isLocked ? 'LOCKED' : 'ACTIVE'}}\nWeekly P&L: ${{$json.riskSummary.weeklyPnL}}"
+            }
+          ]
+        }
+      },
+      "name": "Send Weekly Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [910, 300],
+      "notes": "Send weekly summary to Discord"
+    }
+  ],
+  "connections": {
+    "Weekly Trigger (Sunday 8 PM)": {
+      "main": [
+        [
+          {
+            "node": "Trigger Weekly Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger Weekly Analysis": {
+      "main": [
+        [
+          {
+            "node": "Get System Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get System Status": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
